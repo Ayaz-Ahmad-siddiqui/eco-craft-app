@@ -93,7 +93,47 @@ window.addEventListener("online", () => {
   else flushOfflineAnalyticsQueue();
 });
 
-/* MAIN APP SETUP WITH AUTO AUDIO CONTEXT UNLOCK FOR ANDROID 7+ */
+/* AUDIO CONTEXT & ZERO-DELAY SPEECH SYNTHESIS ENGINE */
+let audioCtx = null;
+let speechSynthVoice = null;
+let speechVoicesInitialized = false;
+
+function initAudioSystem() {
+  try {
+    if (!audioCtx) {
+      const AudioContextClass =
+        window.AudioContext || window.webkitAudioContext;
+      if (AudioContextClass) audioCtx = new AudioContextClass();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume();
+    }
+    if (!speechVoicesInitialized && "speechSynthesis" in window) {
+      speechVoicesInitialized = true;
+      const loadVoices = () => {
+        const voices = window.speechSynthesis.getVoices();
+        if (voices && voices.length) {
+          speechSynthVoice =
+            voices.find((v) => v.lang.includes("en")) || voices[0];
+        }
+      };
+      loadVoices();
+      if (window.speechSynthesis.onvoiceschanged !== undefined) {
+        window.speechSynthesis.onvoiceschanged = loadVoices;
+      }
+    }
+  } catch (e) {}
+}
+
+// Global user interaction listener for zero-delay Audio unlock
+["touchstart", "click", "pointerdown"].forEach((evtName) => {
+  document.addEventListener(evtName, initAudioSystem, {
+    once: false,
+    passive: true,
+  });
+});
+
+/* MAIN APP SETUP WITH AUTO AUDIO CONTEXT UNLOCK */
 window.onload = () => {
   try {
     initFirebaseAnalytics();
@@ -102,18 +142,7 @@ window.onload = () => {
     renderHomeStreakWidget();
     updateHUD();
     initAdMob();
-
-    // User interaction unlocker for Android WebAudio API
-    const unlockAudio = () => {
-      getAudioContext();
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.resume();
-      }
-      document.removeEventListener("touchstart", unlockAudio);
-      document.removeEventListener("click", unlockAudio);
-    };
-    document.addEventListener("touchstart", unlockAudio, { once: true });
-    document.addEventListener("click", unlockAudio, { once: true });
+    initAudioSystem();
 
     setTimeout(() => {
       const splash = document.getElementById("splash-screen");
@@ -200,10 +229,11 @@ function skipTutorial() {
   } catch (e) {}
 }
 
-/* HIGH-COMPATIBILITY RELIABLE SPEECH FUNCTIONALITY */
+/* HIGH-COMPATIBILITY RELIABLE SPEECH FUNCTIONALITY WITH INSTANT QUEUE CANCEL */
 function speakText(text) {
   if (!text) return;
   try {
+    initAudioSystem();
     if (window.Capacitor?.Plugins?.TextToSpeech) {
       window.Capacitor.Plugins.TextToSpeech.speak({
         text: String(text),
@@ -224,60 +254,43 @@ function speakText(text) {
 function fallbackWebSpeech(text) {
   if (!("speechSynthesis" in window)) return;
   try {
-    window.speechSynthesis.cancel();
+    window.speechSynthesis.cancel(); // Clear previous delay
     const utt = new SpeechSynthesisUtterance(String(text));
-    utt.rate = 0.9;
+    utt.rate = 1.0;
+    utt.pitch = 1.0;
     utt.lang = "en-US";
+    if (speechSynthVoice) utt.voice = speechSynthVoice;
     window.speechSynthesis.speak(utt);
   } catch (e) {}
 }
 
-/* AUDIO CONTEXT ENGINE FOR ALL ANDROID VERSIONS */
-let audioCtx = null;
-function getAudioContext() {
+function playTone(freq, type = "sine", duration = 0.12) {
   try {
-    if (!audioCtx) {
-      const AudioContextClass =
-        window.AudioContext || window.webkitAudioContext;
-      if (AudioContextClass) {
-        audioCtx = new AudioContextClass();
-      }
-    }
-    if (audioCtx && audioCtx.state === "suspended") {
-      audioCtx.resume();
-    }
-  } catch (e) {}
-  return audioCtx;
-}
-
-function playTone(freq, type = "sine", duration = 0.15) {
-  try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    initAudioSystem();
+    if (!audioCtx) return;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(freq, ctx.currentTime);
-    gain.gain.setValueAtTime(0.1, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(audioCtx.destination);
     osc.start();
-    osc.stop(ctx.currentTime + duration);
+    osc.stop(audioCtx.currentTime + duration);
   } catch (e) {}
 }
 
 const playSuccessSound = () => {
-  playTone(523);
-  setTimeout(() => playTone(659), 100);
+  playTone(523, "sine", 0.1);
+  setTimeout(() => playTone(659, "sine", 0.12), 60);
 };
 const playErrorSound = () => {
-  playTone(220, "sawtooth");
-  setTimeout(() => playTone(180, "sawtooth"), 100);
+  playTone(220, "sawtooth", 0.15);
 };
 const playWinSound = () =>
   [400, 500, 600, 800].forEach((n, i) =>
-    setTimeout(() => playTone(n, "triangle"), i * 100),
+    setTimeout(() => playTone(n, "triangle", 0.15), i * 80),
   );
 
 function playStreakCelebrationSound() {
@@ -286,11 +299,48 @@ function playStreakCelebrationSound() {
   });
 }
 
-function fireConfetti(opts) {
+function fireConfetti(opts = {}) {
   try {
-    if (typeof window.confetti === "function") {
-      window.confetti(opts);
+    const count = Math.min(opts.particleCount || 36, 40);
+    const originY = ((opts.origin && opts.origin.y) || 0.55) * 100;
+    const colors = [
+      "#facc15",
+      "#38bdf8",
+      "#10b981",
+      "#f43f5e",
+      "#a855f7",
+      "#f97316",
+    ];
+
+    const layer = document.createElement("div");
+    layer.className = "confetti-layer";
+    const frag = document.createDocumentFragment();
+
+    for (let i = 0; i < count; i++) {
+      const piece = document.createElement("span");
+      piece.className = "confetti-piece";
+      const angle = (Math.random() * Math.PI * 2);
+      const distance = 70 + Math.random() * 170;
+      const tx = Math.cos(angle) * distance;
+      const ty = Math.sin(angle) * distance + 90;
+      const rot = (Math.random() > 0.5 ? 1 : -1) * (180 + Math.random() * 360);
+      const dur = (0.9 + Math.random() * 0.55).toFixed(2);
+
+      piece.style.left = `${45 + (Math.random() - 0.5) * 20}%`;
+      piece.style.top = `${originY}%`;
+      piece.style.backgroundColor = colors[i % colors.length];
+      piece.style.setProperty("--tx", `${tx.toFixed(1)}px`);
+      piece.style.setProperty("--ty", `${ty.toFixed(1)}px`);
+      piece.style.setProperty("--rot", `${rot.toFixed(0)}deg`);
+      piece.style.setProperty("--dur", `${dur}s`);
+      frag.appendChild(piece);
     }
+
+    layer.appendChild(frag);
+    document.body.appendChild(layer);
+    setTimeout(() => {
+      if (layer.parentNode) layer.parentNode.removeChild(layer);
+    }, 1550);
   } catch (e) {}
 }
 
@@ -620,24 +670,27 @@ function updateHUD() {
 
 function evaluateStreakOnLaunch() {
   try {
-    const today = new Date().toISOString().split("T")[0];
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
     if (!lastClaimDate) {
       currentStreakDay = 1;
     } else if (lastClaimDate !== today) {
-      const lastDateObj = new Date(lastClaimDate);
-      const todayDateObj = new Date(today);
-      const diffDays = Math.round(
-        (todayDateObj - lastDateObj) / (1000 * 60 * 60 * 24),
-      );
+      const partsLast = lastClaimDate.split("-").map(Number);
+      const partsToday = today.split("-").map(Number);
+
+      const dLast = new Date(partsLast[0], partsLast[1] - 1, partsLast[2]);
+      const dToday = new Date(partsToday[0], partsToday[1] - 1, partsToday[2]);
+
+      const diffTime = Math.abs(dToday - dLast);
+      const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
 
       if (diffDays === 1) {
-        if (currentStreakDay >= 7) {
-          currentStreakDay = 1;
-        } else {
+        if (currentStreakDay < 7) {
           currentStreakDay += 1;
         }
       } else if (diffDays > 1) {
-        currentStreakDay = 1;
+        currentStreakDay = 1; // Reset if day missed
       }
     }
     saveProgress();
@@ -647,10 +700,11 @@ function evaluateStreakOnLaunch() {
 function renderHomeStreakWidget() {
   const container = document.getElementById("home-streak-container");
   if (!container) return;
-  container.innerHTML = "";
-  const today = new Date().toISOString().split("T")[0];
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const hasClaimedToday = lastClaimDate === today;
 
+  const fragment = document.createDocumentFragment();
   DAILY_STREAK.forEach((cfg) => {
     const isClaimed =
       cfg.day < currentStreakDay ||
@@ -662,13 +716,17 @@ function renderHomeStreakWidget() {
     card.innerHTML = `<div>Day ${cfg.day}</div><div style="font-size:1.1rem; margin:2px 0;">${cfg.icon}</div><div>${isClaimed ? "Claimed ✓" : cfg.title}</div>`;
 
     if (isReady) card.onclick = () => claimDailyReward(cfg.day);
-    container.appendChild(card);
+    fragment.appendChild(card);
   });
+
+  container.innerHTML = "";
+  container.appendChild(fragment);
 }
 
 function claimDailyReward(dayNum) {
   try {
-    const today = new Date().toISOString().split("T")[0];
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     if (lastClaimDate === today || dayNum !== currentStreakDay) return;
 
     const cfg = DAILY_STREAK.find((d) => d.day === dayNum);
@@ -696,14 +754,16 @@ function claimDailyReward(dayNum) {
     try {
       playStreakCelebrationSound();
     } catch (e) {}
-    try {
-      fireConfetti({
-        particleCount: 80,
-        spread: 60,
-        origin: { y: 0.6 },
-      });
-    } catch (e) {}
-    createEpicPopup("Daily Gift Claimed! 🎉", "#facc15");
+
+    requestAnimationFrame(() => {
+      try {
+        fireConfetti({
+          particleCount: 36,
+          origin: { y: 0.5 },
+        });
+      } catch (e) {}
+      createEpicPopup("Daily Gift Claimed! 🎉", "#facc15");
+    });
   } catch (e) {}
 }
 
@@ -872,7 +932,7 @@ function loadCurrentLevel() {
   if (!playArea || !basketContainer) return;
   const levelData = currentCategory.levels[currentLevelIndex];
 
-  // Fragile DOM updates ko documentFragment se batch karke flicker roki ha
+  // DocumentFragment se screen flicker roki ha
   const fragment = document.createDocumentFragment();
   const banner = document.createElement("div");
   banner.className = "level-banner";
@@ -967,6 +1027,7 @@ function loadCurrentLevel() {
   playArea.appendChild(fragment);
 }
 
+/* MATCH LOGIC WITH NO SCREEN BLINK & ZERO-DELAY AUDIO */
 function onBasketClick(basketType, basketEl) {
   if (!activeSelectedItem) return;
 
@@ -975,12 +1036,11 @@ function onBasketClick(basketType, basketEl) {
     const textToSay =
       activeSelectedItem.data.speak || activeSelectedItem.data.name;
 
-    // Direct remove issue fix
+    // Apply visual CSS opacity transition without layout shift
     targetEl.classList.add("matched-hide");
-    const itemToSpeak = { ...activeSelectedItem.data };
     activeSelectedItem = null;
 
-    // Audio context sync aur exact Voice Name output guarantees
+    // Execute Immediate Audio Output
     playSuccessSound();
     speakText(textToSay);
 
@@ -989,13 +1049,16 @@ function onBasketClick(basketType, basketEl) {
     updateHUD();
     updateProgressBar();
 
-    setTimeout(() => {
-      if (targetEl && targetEl.parentNode) {
-        targetEl.parentNode.removeChild(targetEl);
-      }
-    }, 150);
+    // Isolated element destruction to prevent screen blinking
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        if (targetEl && targetEl.parentNode) {
+          targetEl.parentNode.removeChild(targetEl);
+        }
+      }, 120);
+    });
 
-    if (matchedCount >= targetCount) setTimeout(onLevelComplete, 500);
+    if (matchedCount >= targetCount) setTimeout(onLevelComplete, 400);
   } else {
     playErrorSound();
     createEpicPopup("Try Again! ❌", "#ef4444");
@@ -1007,7 +1070,7 @@ function updateProgressBar() {
   if (bar) bar.style.width = `${(matchedCount / targetCount) * 100}%`;
 }
 
-/* ADMOB INTERSTITIAL AD ENGINE (FIXED MANDATORY DISPLAY FOR LEVEL 3, 6, 9 & 10) */
+/* ADMOB INTERSTITIAL AD ENGINE (MANDATORY DISPLAY FOR LEVEL 3, 6, 9 & 10) */
 let admobPlugin = null;
 const BANNER_AD_ID = "ca-app-pub-8636253253293445/3544840369";
 const INTERSTITIAL_AD_ID = "ca-app-pub-8636253253293445/9336077306";
@@ -1085,14 +1148,15 @@ async function onLevelComplete() {
     categoryProgress[currentCategory.id] = currentLvlNum;
   }
 
-  // FIX: Force Ad on Level 3, 6, 9 Mandatory
+  // Force Interstitial Ad on Level 3, 6, 9
   if (currentLvlNum === 3 || currentLvlNum === 6 || currentLvlNum === 9) {
     await showMandatoryInterstitialAd();
   }
 
+  // Level 10 Completion Logic with Banner Sync & Mandatory Ad
   if (currentLvlNum >= maxCatLevels) {
-    // Level 10 Complete Hone par Ad zaroor chaly
-    await showMandatoryInterstitialAd();
+    await showMandatoryInterstitialAd(); // Force Ad on Level 10 Completion
+    await initBannerAd(); // Refresh Banner Ad
 
     activeCategoryLevel[currentCategory.id] = 0;
 

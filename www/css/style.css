@@ -36,8 +36,6 @@ body {
   background-image: var(--bg-grad) !important;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
-  -webkit-transform: translateZ(0);
-  transform: translateZ(0);
 }
 
 body {
@@ -68,8 +66,8 @@ body {
   opacity: 1;
   transition: opacity 0.6s ease-out;
   will-change: opacity;
-  -webkit-transform: translateZ(0);
-  transform: translateZ(0);
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
 }
 .splash-icon {
   font-size: 5rem;
@@ -106,7 +104,7 @@ body {
   100% { width: 100%; }
 }
 
-/* HUD & UI */
+/* HUD & UI - ANTI-FLICKER HARDWARE ACCELERATED */
 .hud {
   display: -webkit-box;
   display: -webkit-flex;
@@ -120,8 +118,10 @@ body {
   position: relative;
   height: 56px;
   flex-shrink: 0;
-  -webkit-transform: translateZ(0);
-  transform: translateZ(0);
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
 }
 .hud-left,
 .hud-right {
@@ -178,7 +178,7 @@ body {
   transform: translate3d(0, 0, 0);
   -webkit-backface-visibility: hidden;
   backface-visibility: hidden;
-  will-change: opacity;
+  will-change: transform, opacity;
 }
 .level-banner {
   position: absolute;
@@ -194,7 +194,7 @@ body {
   text-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
 }
 
-/* FLOATING ITEMS (ANTIFLICKER ACCELERATION) */
+/* FLOATING ITEMS (ISOLATED RENDERING PREVENTS SCREEN BLINKING) */
 .fruit-item {
   position: absolute;
   cursor: pointer;
@@ -279,6 +279,8 @@ body {
   min-height: 110px;
   -webkit-transform: translate3d(0, 0, 0);
   transform: translate3d(0, 0, 0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
 }
 
 .fruit-basket {
@@ -310,9 +312,9 @@ body {
 /* Item disappearance animation (Prevent screen blinking) */
 .fruit-item.matched-hide {
   opacity: 0 !important;
-  -webkit-transform: scale(0.8) translate3d(0, 0, 0) !important;
-  transform: scale(0.8) translate3d(0, 0, 0) !important;
-  transition: opacity 0.15s ease-out, transform 0.15s ease-out !important;
+  -webkit-transform: scale(0.2) translate3d(0, 0, 0) !important;
+  transform: scale(0.2) translate3d(0, 0, 0) !important;
+  transition: opacity 0.12s ease-out, transform 0.12s ease-out !important;
   pointer-events: none !important;
 }
 
@@ -338,8 +340,7 @@ body {
   flex-direction: column;
   padding: 14px;
   overflow-y: auto;
-  -webkit-transform: translateZ(0);
-  transform: translateZ(0);
+  -webkit-overflow-scrolling: touch;
 }
 
 .home-header {
@@ -356,6 +357,8 @@ body {
   border-radius: 16px;
   padding: 10px 12px;
   margin-bottom: 12px;
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
 }
 .streak-days-container {
   display: -webkit-box;
@@ -451,8 +454,10 @@ body {
   justify-content: center;
   align-items: center;
   padding: 16px;
-  -webkit-transform: translateZ(0);
-  transform: translateZ(0);
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
 }
 .modal-card,
 .tutorial-card {
@@ -485,8 +490,8 @@ body {
 }
 .certificate-modal,
 .reward-popover {
-  -webkit-transform: translateZ(0);
-  transform: translateZ(0);
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
   will-change: transform, opacity;
   backface-visibility: hidden;
 }
@@ -520,6 +525,38 @@ body {
   }
   100% {
     transform: translate(-50%, -60%) scale(1);
+    opacity: 0;
+  }
+}
+
+/* LIGHTWEIGHT CSS CONFETTI (AVOIDS ANDROID WEBVIEW CANVAS WHITE SCREEN) */
+.confetti-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 950;
+  background: transparent;
+}
+.confetti-piece {
+  position: absolute;
+  width: 9px;
+  height: 14px;
+  border-radius: 3px;
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: confettiBurst var(--dur, 1.2s) cubic-bezier(0.15, 0.75, 0.35, 1) forwards;
+}
+@keyframes confettiBurst {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.6);
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--tx, 0px), var(--ty, 140px), 0) rotate(var(--rot, 360deg)) scale(0.9);
     opacity: 0;
   }
 }
